@@ -15,6 +15,7 @@ name: Supabase keep-alive
 #                      PRODUCTION DATABASE since 31 Oct 2026, with the practice's real data. Never disposable.
 #   YDO_PROD_ANON_KEY  publishable key of ypsmazdgolxmeydncfdm (dashboard name ydo-staging).
 #                      Despite the secret's name, this is YDO's TEST database.
+#   ZARAH_STAGING_ANON_KEY  publishable key of ZarahCare Room staging zarah-room-run (gxocntdrviwresbvitej)
 #
 # Each project is its own job, so one paused project never hides the others.
 # The private YDO-IM repo keeps its own 3-day keep-alive and daily backup as a second net.
@@ -66,6 +67,38 @@ jobs:
             *) echo "::error::keep-alive read returned HTTP $code"; exit 1 ;;
           esac
 
+
+  zarahcare-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping ZarahCare Room STAGING (zarah-room-run)
+        env:
+          KEY: ${{ secrets.ZARAH_STAGING_ANON_KEY }}
+          URL: https://gxocntdrviwresbvitej.supabase.co
+          LABEL: ZarahCare STAGING zarah-room-run (gxocntdrviwresbvitej)
+        run: |
+          set -uo pipefail
+          if [ -z "${KEY:-}" ]; then echo "::error::secret ZARAH_STAGING_ANON_KEY is not set"; exit 1; fi
+          body="$(mktemp)"
+          code=$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 \
+            -H "apikey: $KEY" "$URL/rest/v1/settings?select=room_tz&limit=1") && rc=0 || rc=$?
+          text="$(head -c 300 "$body" 2>/dev/null)"; rm -f "$body"
+          if [ "$rc" -eq 6 ]; then
+            echo "::error::$LABEL does not resolve: probably PAUSED. Resume it at https://supabase.com/dashboard/project/gxocntdrviwresbvitej"; exit 1
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::$LABEL curl failed with exit $rc"; exit 1
+          fi
+          case "$code" in
+            2??) echo "$LABEL: HTTP $code (database reached)" ;;
+            401|403)
+              if printf '%s' "$text" | grep -q '"code":"42501"'; then
+                echo "$LABEL: HTTP $code (Postgres permission answer, database reached)"
+              else
+                echo "::error::$LABEL HTTP $code without a Postgres answer (bad or revoked key?)"; exit 1
+              fi ;;
+            *) echo "::error::$LABEL returned HTTP $code"; exit 1 ;;
+          esac
 
   ydo-live:
     runs-on: ubuntu-latest
