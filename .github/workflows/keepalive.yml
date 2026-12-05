@@ -1,6 +1,6 @@
 name: Supabase keep-alive
 
-# Keeps the free-tier ZarahCare Supabase project awake. This repo is PUBLIC on purpose:
+# Keeps the free-tier Supabase projects for ZarahCare Room and YDO awake. This repo is PUBLIC on purpose:
 # GitHub runs Actions in public repos for free, so this job never uses the private
 # account's included minutes and can't be stopped by a $0 budget.
 #
@@ -9,8 +9,13 @@ name: Supabase keep-alive
 # 401/403 with code 42501; that answer came from Postgres and counts as a pass.
 #
 # Secrets (names only, values are encrypted in repo settings and never shown in logs):
-#   SUPABASE_URL       https://<project-ref>.supabase.co
-#   SUPABASE_ANON_KEY  the project's publishable key
+#   SUPABASE_URL       https://<project-ref>.supabase.co  (ZarahCare Room prod, vbkodzrsjwvtqyvmioxv)
+#   SUPABASE_ANON_KEY  ZarahCare Room publishable key
+#   YDO_SIT_ANON_KEY   publishable key of ydo-sit  (envxlycrxkiyyisjcjgp, real practice data)
+#   YDO_PROD_ANON_KEY  publishable key of ypsmazdgolxmeydncfdm (dashboard name ydo-staging)
+#
+# Each project is its own job, so one paused project never hides the others.
+# The private YDO-IM repo keeps its own 3-day keep-alive and daily backup as a second net.
 #
 # The full watchdog (tablet heartbeat, tick check, Telegram alerts) stays in the private
 # zarahcare-room repo. This job is only the keep-alive safety net.
@@ -26,7 +31,7 @@ permissions:
   contents: read
 
 jobs:
-  keepalive:
+  zarahcare-room:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -59,8 +64,57 @@ jobs:
             *) echo "::error::keep-alive read returned HTTP $code"; exit 1 ;;
           esac
 
+
+  ydo-sit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping ydo-sit
+        env:
+          KEY: ${{ secrets.YDO_SIT_ANON_KEY }}
+          URL: https://envxlycrxkiyyisjcjgp.supabase.co
+          LABEL: ydo-sit (envxlycrxkiyyisjcjgp)
+        run: |
+          set -uo pipefail
+          if [ -z "${KEY:-}" ]; then echo "::error::secret YDO_SIT_ANON_KEY is not set"; exit 1; fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+            -H "apikey: $KEY" "$URL/rest/v1/branches?select=id&limit=1") && rc=0 || rc=$?
+          if [ "$rc" -eq 6 ]; then
+            echo "::error::$LABEL does not resolve: probably PAUSED. Resume it at https://supabase.com/dashboard/project/envxlycrxkiyyisjcjgp"; exit 1
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::$LABEL curl failed with exit $rc"; exit 1
+          fi
+          echo "$LABEL: HTTP $code"
+          case "$code" in 2??|401|403) ;; *) echo "::error::$LABEL returned HTTP $code"; exit 1 ;; esac
+
+  ydo-prod:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping ydo-prod
+        env:
+          KEY: ${{ secrets.YDO_PROD_ANON_KEY }}
+          URL: https://ypsmazdgolxmeydncfdm.supabase.co
+          LABEL: ydo-prod (ypsmazdgolxmeydncfdm)
+        run: |
+          set -uo pipefail
+          if [ -z "${KEY:-}" ]; then echo "::error::secret YDO_PROD_ANON_KEY is not set"; exit 1; fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+            -H "apikey: $KEY" "$URL/rest/v1/branches?select=id&limit=1") && rc=0 || rc=$?
+          if [ "$rc" -eq 6 ]; then
+            echo "::error::$LABEL does not resolve: probably PAUSED. Resume it at https://supabase.com/dashboard/project/ypsmazdgolxmeydncfdm"; exit 1
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::$LABEL curl failed with exit $rc"; exit 1
+          fi
+          echo "$LABEL: HTTP $code"
+          case "$code" in 2??|401|403) ;; *) echo "::error::$LABEL returned HTTP $code"; exit 1 ;; esac
+
+  keep-schedule-enabled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: github.event.schedule == '7 3 1 * *' || github.event_name == 'workflow_dispatch'
+    steps:
       - name: Keep this schedule from being auto-disabled
-        if: github.event.schedule == '7 3 1 * *' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" && echo "workflow re-enabled"
