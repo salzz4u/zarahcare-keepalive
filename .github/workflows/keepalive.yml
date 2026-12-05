@@ -1,0 +1,66 @@
+name: Supabase keep-alive
+
+# Keeps the free-tier ZarahCare Supabase project awake. This repo is PUBLIC on purpose:
+# GitHub runs Actions in public repos for free, so this job never uses the private
+# account's included minutes and can't be stopped by a $0 budget.
+#
+# A REST read of the one-row `settings` table reaches Postgres, which is what resets the
+# 7-day pause timer. The publishable key has no grant on that table, so Postgres answers
+# 401/403 with code 42501; that answer came from Postgres and counts as a pass.
+#
+# Secrets (names only, values are encrypted in repo settings and never shown in logs):
+#   SUPABASE_URL       https://<project-ref>.supabase.co
+#   SUPABASE_ANON_KEY  the project's publishable key
+#
+# The full watchdog (tablet heartbeat, tick check, Telegram alerts) stays in the private
+# zarahcare-room repo. This job is only the keep-alive safety net.
+
+on:
+  schedule:
+    - cron: '41 */6 * * *'   # every 6 hours
+    - cron: '7 3 1 * *'      # monthly: re-enable this workflow (GitHub pauses schedules after 60 idle days)
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Keep-alive read
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          ANON: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -uo pipefail
+          for v in URL ANON; do
+            if [ -z "${!v:-}" ]; then echo "::error::secret for $v is not set"; exit 1; fi
+          done
+          body="$(mktemp)"
+          code=$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 \
+            -H "apikey: $ANON" "$URL/rest/v1/settings?select=room_tz&limit=1") && rc=0 || rc=$?
+          text="$(head -c 300 "$body" 2>/dev/null)"; rm -f "$body"
+          if [ "$rc" -eq 6 ]; then
+            echo "::error::Supabase host does not resolve: the project is probably PAUSED. Resume it in the dashboard."; exit 1
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::keep-alive curl failed with exit $rc"; exit 1
+          fi
+          case "$code" in
+            2??) echo "keep-alive read: HTTP $code (database reached)" ;;
+            401|403)
+              if printf '%s' "$text" | grep -q '"code":"42501"'; then
+                echo "keep-alive read: HTTP $code (Postgres permission answer, database reached)"
+              else
+                echo "::error::HTTP $code without a Postgres answer (bad or revoked key?)"; exit 1
+              fi ;;
+            *) echo "::error::keep-alive read returned HTTP $code"; exit 1 ;;
+          esac
+
+      - name: Keep this schedule from being auto-disabled
+        if: github.event.schedule == '7 3 1 * *' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" && echo "workflow re-enabled"
