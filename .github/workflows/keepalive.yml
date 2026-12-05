@@ -11,8 +11,10 @@ name: Supabase keep-alive
 # Secrets (names only, values are encrypted in repo settings and never shown in logs):
 #   SUPABASE_URL       https://<project-ref>.supabase.co  (ZarahCare Room prod, vbkodzrsjwvtqyvmioxv)
 #   SUPABASE_ANON_KEY  ZarahCare Room publishable key
-#   YDO_SIT_ANON_KEY   publishable key of ydo-sit  (envxlycrxkiyyisjcjgp, real practice data)
-#   YDO_PROD_ANON_KEY  publishable key of ypsmazdgolxmeydncfdm (dashboard name ydo-staging)
+#   YDO_SIT_ANON_KEY   publishable key of ydo-sit (envxlycrxkiyyisjcjgp). THIS IS YDO's LIVE
+#                      PRODUCTION DATABASE since 31 Oct 2026, with the practice's real data. Never disposable.
+#   YDO_PROD_ANON_KEY  publishable key of ypsmazdgolxmeydncfdm (dashboard name ydo-staging).
+#                      Despite the secret's name, this is YDO's TEST database.
 #
 # Each project is its own job, so one paused project never hides the others.
 # The private YDO-IM repo keeps its own 3-day keep-alive and daily backup as a second net.
@@ -65,15 +67,15 @@ jobs:
           esac
 
 
-  ydo-sit:
+  ydo-live:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Ping ydo-sit
+      - name: Ping YDO LIVE (ydo-sit)
         env:
           KEY: ${{ secrets.YDO_SIT_ANON_KEY }}
           URL: https://envxlycrxkiyyisjcjgp.supabase.co
-          LABEL: ydo-sit (envxlycrxkiyyisjcjgp)
+          LABEL: YDO LIVE ydo-sit (envxlycrxkiyyisjcjgp)
         run: |
           set -uo pipefail
           if [ -z "${KEY:-}" ]; then echo "::error::secret YDO_SIT_ANON_KEY is not set"; exit 1; fi
@@ -87,15 +89,15 @@ jobs:
           echo "$LABEL: HTTP $code"
           case "$code" in 2??|401|403) ;; *) echo "::error::$LABEL returned HTTP $code"; exit 1 ;; esac
 
-  ydo-prod:
+  ydo-test:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Ping ydo-prod
+      - name: Ping YDO TEST (ydo-staging)
         env:
           KEY: ${{ secrets.YDO_PROD_ANON_KEY }}
           URL: https://ypsmazdgolxmeydncfdm.supabase.co
-          LABEL: ydo-prod (ypsmazdgolxmeydncfdm)
+          LABEL: YDO TEST ydo-staging (ypsmazdgolxmeydncfdm)
         run: |
           set -uo pipefail
           if [ -z "${KEY:-}" ]; then echo "::error::secret YDO_PROD_ANON_KEY is not set"; exit 1; fi
